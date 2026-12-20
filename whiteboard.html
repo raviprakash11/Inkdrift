@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Inkdrift</title>
+<meta name="claude:search" content="Inkdrift is a hand-drawn style infinite whiteboard built with React. Pick shapes, arrows, freehand pen, text and eraser, move and restyle objects, pan and zoom, undo and redo, light and dark themes. Similar to Excalidraw.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Kalam:wght@400;700&family=Patrick+Hand&family=Architects+Daughter&display=swap">
+<style>
+:root{--bg:#f3f5f7;--panel:#ffffff;--line:#d5dae0;--fg:#1f2328;--mute:#6b7480;--acc:#0f8b8d;--accbg:#d9f0f0;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#17191d;--panel:#23262c;--line:#3a3f47;--fg:#e8eaed;--mute:#9aa3ae;--acc:#4fd1d3;--accbg:#1f4547;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#17191d;--panel:#23262c;--line:#3a3f47;--fg:#e8eaed;--mute:#9aa3ae;--acc:#4fd1d3;--accbg:#1f4547;color-scheme:dark}
+*{box-sizing:border-box}
+html,body,#root{height:100%;margin:0}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+#app{position:relative;height:100%;width:100%}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+.bar{position:absolute;background:var(--panel);border:1px solid var(--line);border-radius:10px;display:flex;gap:2px;padding:4px;box-shadow:0 2px 8px rgba(0,0,0,.08)}
+.top{top:calc(10px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);max-width:calc(100% - 16px);overflow-x:auto}
+.btn{min-width:36px;height:36px;border:0;background:transparent;color:var(--fg);border-radius:7px;font-size:17px;cursor:pointer;padding:0 8px;font-family:inherit}
+.btn:hover{background:var(--bg)}
+.btn:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.btn.on{background:var(--accbg);color:var(--acc)}
+.btn.txt{font-size:13px}
+.panel{top:calc(64px + env(safe-area-inset-top,0px));left:10px;flex-direction:column;gap:10px;padding:12px;width:176px}
+.panel h4{margin:0 0 5px;font-size:12px;font-weight:600;color:var(--mute)}
+.row{display:flex;gap:5px;flex-wrap:wrap}
+.sw{width:26px;height:26px;border-radius:6px;border:2px solid var(--line);cursor:pointer;padding:0}
+.sw.on{border-color:var(--acc);box-shadow:0 0 0 2px var(--accbg)}
+.sw.none{background:linear-gradient(135deg,transparent 45%,#e03131 45%,#e03131 55%,transparent 55%)}
+.wd{width:40px;height:30px;border-radius:6px;border:1px solid var(--line);background:transparent;cursor:pointer;display:grid;place-items:center;padding:0}
+.wd.on{border-color:var(--acc);background:var(--accbg)}
+.wd i{display:block;width:22px;background:var(--fg);border-radius:2px}
+.bl{bottom:calc(10px + env(safe-area-inset-bottom,0px));left:10px}
+.br{top:calc(10px + env(safe-area-inset-top,0px));right:10px}
+.hint{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);text-align:center;color:var(--mute);pointer-events:none;font:700 30px/1.2 Caveat,cursive;padding:0 20px}
+.hint small{display:block;font:400 14px system-ui,sans-serif;margin-top:6px}
+.toast{position:absolute;bottom:calc(64px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:7px 14px;border-radius:8px}
+textarea.ed{position:absolute;background:transparent;border:1px dashed var(--acc);outline:0;resize:none;overflow:hidden;font-family:Caveat,cursive;color:var(--fg);padding:0;margin:0;white-space:pre;line-height:1.25}
+@media (max-width:640px){.panel{width:auto;flex-direction:row;flex-wrap:wrap;top:auto;bottom:calc(60px + env(safe-area-inset-bottom,0px));right:10px;left:10px}}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/htm@3.1.1/dist/htm.umd.js"></script>
+<script>
+const {useState,useRef,useEffect}=React;
+const html=htm.bind(React.createElement);
+const INK=['ink','#e03131','#2f9e44','#1971c2','#f08c00','#9c36b5'];
+const FILLS=['none','#ffc9c9','#b2f2bb','#a5d8ff','#ffec99','#eebefa'];
+const TOOLS=[['select','V','➤','Select and move'],['hand','H','✋','Pan canvas'],['rect','R','▭','Rectangle'],['diamond','D','◇','Diamond'],['ellipse','O','◯','Ellipse'],['arrow','A','→','Arrow'],['line','L','╱','Line'],['pen','P','✎','Freehand'],['text','T','T','Text'],['eraser','E','⌫','Eraser']];
+const SHAPES=['rect','diamond','ellipse','arrow','line'];
+const col=(c,d)=>c==='ink'?(d?'#e9ecef':'#1e1e1e'):c;
+const rng=s=>()=>{s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+const uid=()=>Math.random().toString(36).slice(2,9);
+const FONTS=[['Kalam','Kalam'],['Caveat','Caveat'],['Patrick Hand','Patrick Hand'],['Architects Daughter','Architects']];
+const measure=(t,fs,f)=>{const c=document.createElement('canvas').getContext('2d');c.font=fs+'px "'+f+'", cursive';const L=t.split('\n');return{w:Math.max(...L.map(l=>c.measureText(l).width)),h:L.length*fs*1.25}};
+
+function norm(e){return{x:Math.min(e.x,e.x+e.w),y:Math.min(e.y,e.y+e.h),w:Math.abs(e.w),h:Math.abs(e.h)}}
+function bbox(e){
+  if(e.type==='pen'){const xs=e.pts.map(p=>p[0]+e.x),ys=e.pts.map(p=>p[1]+e.y);const x=Math.min(...xs),y=Math.min(...ys);return{x,y,w:Math.max(...xs)-x,h:Math.max(...ys)-y}}
+  if(e.type==='text')return{x:e.x,y:e.y,w:e.w,h:e.h};
+  return norm(e);
+}
+function dseg(px,py,x1,y1,x2,y2){const dx=x2-x1,dy=y2-y1,l=dx*dx+dy*dy;let t=l?((px-x1)*dx+(py-y1)*dy)/l:0;t=Math.max(0,Math.min(1,t));return Math.hypot(px-(x1+t*dx),py-(y1+t*dy))}
+function hit(e,x,y,tol){
+  if(e.type==='line'||e.type==='arrow')return dseg(x,y,e.x,e.y,e.x+e.w,e.y+e.h)<tol;
+  if(e.type==='pen'){for(let i=1;i<e.pts.length;i++)if(dseg(x,y,e.x+e.pts[i-1][0],e.y+e.pts[i-1][1],e.x+e.pts[i][0],e.y+e.pts[i][1])<tol)return true;return false}
+  const b=bbox(e);
+  if(e.type!=='text'&&e.fill==='none'){
+    const inside=x>b.x+tol&&x<b.x+b.w-tol&&y>b.y+tol&&y<b.y+b.h-tol;
+    return !inside&&x>b.x-tol&&x<b.x+b.w+tol&&y>b.y-tol&&y<b.y+b.h+tol;
+  }
+  return x>b.x-tol&&x<b.x+b.w+tol&&y>b.y-tol&&y<b.y+b.h+tol;
+}
+
+function seg(c,r,x1,y1,x2,y2){
+  const d=Math.hypot(x2-x1,y2-y1),k=Math.min(2.2,d/25),o=()=>(r()-.5)*2*k;
+  c.moveTo(x1+o(),y1+o());c.quadraticCurveTo((x1+x2)/2+o()*1.8,(y1+y2)/2+o()*1.8,x2+o(),y2+o());
+}
+function drawEl(c,e,d){
+  const r=rng(e.seed),s=col(e.stroke,d);
+  c.lineWidth=e.sw;c.strokeStyle=s;c.fillStyle=s;c.lineCap='round';c.lineJoin='round';
+  if(e.type==='text'){c.font=e.fs+'px "'+(e.font||'Caveat')+'", cursive';c.textBaseline='top';e.text.split('\n').forEach((l,i)=>c.fillText(l,e.x,e.y+i*e.fs*1.25));return}
+  if(e.type==='pen'){
+    c.beginPath();const p=e.pts.map(q=>[q[0]+e.x,q[1]+e.y]);c.moveTo(p[0][0],p[0][1]);
+    for(let i=1;i<p.length-1;i++)c.quadraticCurveTo(p[i][0],p[i][1],(p[i][0]+p[i+1][0])/2,(p[i][1]+p[i+1][1])/2);
+    if(p.length>1)c.lineTo(p[p.length-1][0],p[p.length-1][1]);else c.lineTo(p[0][0]+.1,p[0][1]);
+    c.stroke();return;
+  }
+  const b=norm(e);
+  if(e.type==='ellipse'){
+    const cx=b.x+b.w/2,cy=b.y+b.h/2,rx=b.w/2,ry=b.h/2;
+    if(e.fill!=='none'){c.save();c.globalAlpha=.65;c.fillStyle=e.fill;c.beginPath();c.ellipse(cx,cy,rx,ry,0,0,7);c.fill();c.restore()}
+    for(let i=0;i<2;i++){const k=Math.min(2.2,Math.min(rx,ry)/8);c.beginPath();c.ellipse(cx+(r()-.5)*k,cy+(r()-.5)*k,Math.max(0,rx+(r()-.5)*k),Math.max(0,ry+(r()-.5)*k),(r()-.5)*.05,0,7);c.stroke()}
+    return;
+  }
+  let pts,closed=true;
+  if(e.type==='rect')pts=[[b.x,b.y],[b.x+b.w,b.y],[b.x+b.w,b.y+b.h],[b.x,b.y+b.h]];
+  else if(e.type==='diamond')pts=[[b.x+b.w/2,b.y],[b.x+b.w,b.y+b.h/2],[b.x+b.w/2,b.y+b.h],[b.x,b.y+b.h/2]];
+  else{pts=[[e.x,e.y],[e.x+e.w,e.y+e.h]];closed=false}
+  if(closed&&e.fill!=='none'){c.save();c.globalAlpha=.65;c.fillStyle=e.fill;c.beginPath();pts.forEach((p,i)=>i?c.lineTo(p[0],p[1]):c.moveTo(p[0],p[1]));c.closePath();c.fill();c.restore()}
+  for(let k=0;k<2;k++){
+    c.beginPath();
+    const n=closed?pts.length:1;
+    for(let i=0;i<n;i++){const a=pts[i],z=pts[(i+1)%pts.length];seg(c,r,a[0],a[1],z[0],z[1])}
+    c.stroke();
+  }
+  if(e.type==='arrow'&&(e.w||e.h)){
+    const a=Math.atan2(e.h,e.w),L=12+e.sw*3,x=e.x+e.w,y=e.y+e.h;
+    c.beginPath();c.moveTo(x-L*Math.cos(a-.45),y-L*Math.sin(a-.45));c.lineTo(x,y);c.lineTo(x-L*Math.cos(a+.45),y-L*Math.sin(a+.45));c.stroke();
+  }
+}
+
+function App(){
+  const [els,setEls]=useState(()=>{try{return JSON.parse(localStorage.getItem('sketchboard')||'[]')}catch(_){return[]}});
+  const [view,setView]=useState({x:0,y:0,z:1});
+  const [tool,setTool]=useState('rect');
+  const [stroke,setStroke]=useState('ink');
+  const [fill,setFill]=useState('none');
+  const [sw,setSw]=useState(2);
+  const [font,setFont]=useState('Kalam');
+  const [sel,setSel]=useState(null);
+  const [dark,setDark]=useState(()=>{try{const s=localStorage.getItem('sketchboard-theme');if(s)return s==='dark'}catch(_){}return window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches});
+  const [ed,setEd]=useState(null);
+  const [size,setSize]=useState({w:800,h:600});
+  const [toast,setToast]=useState('');
+  const cv=useRef(),wrap=useRef(),elsRef=useRef(els),viewRef=useRef(view),drag=useRef(null),undo=useRef([]),redo=useRef([]),space=useRef(false);
+  elsRef.current=els;viewRef.current=view;
+
+  useEffect(()=>{document.documentElement.setAttribute('data-theme',dark?'dark':'light');try{localStorage.setItem('sketchboard-theme',dark?'dark':'light')}catch(_){}},[dark]);
+  useEffect(()=>{try{localStorage.setItem('sketchboard',JSON.stringify(els))}catch(_){}},[els]);
+  useEffect(()=>{
+    const ro=new ResizeObserver(()=>setSize({w:wrap.current.clientWidth,h:wrap.current.clientHeight}));
+    ro.observe(wrap.current);
+    if(document.fonts)Promise.all(FONTS.map(f=>document.fonts.load('24px "'+f[0]+'"'))).then(()=>setEls(x=>x.slice()));
+    return()=>ro.disconnect();
+  },[]);
+  useEffect(()=>{
+    const c=cv.current,dpr=window.devicePixelRatio||1;
+    c.width=size.w*dpr;c.height=size.h*dpr;
+    const x=c.getContext('2d');
+    x.setTransform(dpr*view.z,0,0,dpr*view.z,dpr*view.x,dpr*view.y);
+    els.forEach(e=>drawEl(x,e,dark));
+    const s=els.find(e=>e.id===sel);
+    if(s){const b=bbox(s),p=6;x.save();x.strokeStyle=dark?'#4fd1d3':'#0f8b8d';x.lineWidth=1.5/view.z;x.setLineDash([6/view.z,4/view.z]);x.strokeRect(b.x-p,b.y-p,b.w+p*2,b.h+p*2);x.restore()}
+  },[els,view,sel,dark,size]);
+  useEffect(()=>{
+    const el=wrap.current;
+    const f=e=>{
+      e.preventDefault();const v=viewRef.current;
+      if(e.ctrlKey||e.metaKey){
+        const z=Math.max(.1,Math.min(5,v.z*Math.exp(-e.deltaY*.01))),r=el.getBoundingClientRect(),sx=e.clientX-r.left,sy=e.clientY-r.top;
+        setView({z,x:sx-(sx-v.x)*z/v.z,y:sy-(sy-v.y)*z/v.z});
+      }else setView({...v,x:v.x-e.deltaX,y:v.y-e.deltaY});
+    };
+    el.addEventListener('wheel',f,{passive:false});return()=>el.removeEventListener('wheel',f);
+  },[]);
+
+  const snap=()=>{undo.current.push(elsRef.current);if(undo.current.length>100)undo.current.shift();redo.current=[]};
+  const doUndo=()=>{if(!undo.current.length)return;redo.current.push(elsRef.current);setEls(undo.current.pop());setSel(null)};
+  const doRedo=()=>{if(!redo.current.length)return;undo.current.push(elsRef.current);setEls(redo.current.pop());setSel(null)};
+  const note=m=>{setToast(m);setTimeout(()=>setToast(''),2200)};
+  const world=e=>{const r=wrap.current.getBoundingClientRect(),v=viewRef.current;return{x:(e.clientX-r.left-v.x)/v.z,y:(e.clientY-r.top-v.y)/v.z}};
+  const pick=(p)=>{const t=8/viewRef.current.z;const L=elsRef.current;for(let i=L.length-1;i>=0;i--)if(hit(L[i],p.x,p.y,t))return L[i];return null};
+  const patch=(id,o)=>setEls(L=>L.map(e=>e.id===id?{...e,...o}:e));
+
+  const down=e=>{
+    if(document.activeElement&&document.activeElement.tagName==='TEXTAREA')document.activeElement.blur();
+    const p=world(e);
+    if(tool==='hand'||e.button===1||space.current){drag.current={k:'pan',sx:e.clientX,sy:e.clientY,v:viewRef.current}}
+    else if(tool==='select'){
+      const h=pick(p);setSel(h?h.id:null);
+      if(h){snap();drag.current={k:'move',px:p.x,py:p.y,id:h.id,ox:h.x,oy:h.y}}
+    }
+    else if(tool==='eraser'){snap();drag.current={k:'erase'};const h=pick(p);if(h)setEls(L=>L.filter(x=>x!==h))}
+    else if(tool==='text'){setEd({x:p.x,y:p.y});setSel(null)}
+    else{
+      snap();const id=uid();
+      const base={id,type:tool,x:p.x,y:p.y,w:0,h:0,stroke,fill,sw,seed:Math.floor(Math.random()*1e6)};
+      if(tool==='pen')base.pts=[[0,0]];
+      setEls(L=>[...L,base]);setSel(null);drag.current={k:'draw',id,x0:p.x,y0:p.y};
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const move=e=>{
+    const d=drag.current;if(!d)return;const p=world(e);
+    if(d.k==='pan')setView({...d.v,x:d.v.x+e.clientX-d.sx,y:d.v.y+e.clientY-d.sy});
+    else if(d.k==='move')patch(d.id,{x:d.ox+p.x-d.px,y:d.oy+p.y-d.py});
+    else if(d.k==='erase'){const h=pick(p);if(h)setEls(L=>L.filter(x=>x!==h))}
+    else if(d.k==='draw')setEls(L=>L.map(el=>{
+      if(el.id!==d.id)return el;
+      if(el.type==='pen')return{...el,pts:[...el.pts,[p.x-el.x,p.y-el.y]]};
+      return{...el,w:p.x-d.x0,h:p.y-d.y0};
+    }));
+  };
+  const up=()=>{
+    const d=drag.current;drag.current=null;
+    if(d&&d.k==='draw'){
+      const el=elsRef.current.find(x=>x.id===d.id);
+      if(el&&el.type!=='pen'&&Math.abs(el.w)<3&&Math.abs(el.h)<3)setEls(L=>L.filter(x=>x.id!==d.id));
+      else if(el&&el.type!=='pen'){setSel(el.id);setTool('select')}
+    }
+  };
+  const commitText=v=>{
+    const t=ed;setEd(null);
+    if(!t||!v.trim())return;
+    const fs=18+sw*4,m=measure(v,fs,font);snap();
+    setEls(L=>[...L,{id:uid(),type:'text',x:t.x,y:t.y,w:m.w,h:m.h,text:v,fs,stroke,fill:'none',sw:1,seed:1,font}]);
+  };
+  const del=()=>{if(sel){snap();setEls(L=>L.filter(e=>e.id!==sel));setSel(null)}};
+  const setProp=(k,v,setter)=>{setter(v);if(sel){snap();patch(sel,{[k]:v})}};
+  const setFontProp=f=>{setFont(f);if(selEl&&selEl.type==='text'){snap();const m=measure(selEl.text,selEl.fs,f);patch(selEl.id,{font:f,w:m.w,h:m.h})}};
+
+  useEffect(()=>{
+    const kd=e=>{
+      if(e.target.tagName==='TEXTAREA')return;
+      if(e.code==='Space'){space.current=true;return}
+      const m=e.ctrlKey||e.metaKey;
+      if(m&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?doRedo():doUndo();return}
+      if(m&&e.key.toLowerCase()==='y'){e.preventDefault();doRedo();return}
+      if(e.key==='Delete'||e.key==='Backspace'){del();return}
+      if(e.key==='Escape'){setSel(null);setTool('select');return}
+      const t=TOOLS.find(x=>x[1].toLowerCase()===e.key.toLowerCase());if(!m&&t)setTool(t[0]);
+    };
+    const ku=e=>{if(e.code==='Space')space.current=false};
+    window.addEventListener('keydown',kd);window.addEventListener('keyup',ku);
+    return()=>{window.removeEventListener('keydown',kd);window.removeEventListener('keyup',ku)};
+  });
+
+  const zoom=f=>{const v=view,z=Math.max(.1,Math.min(5,v.z*f)),cx=size.w/2,cy=size.h/2;setView({z,x:cx-(cx-v.x)*z/v.z,y:cy-(cy-v.y)*z/v.z})};
+  const makePng=()=>{
+      const bs=els.map(bbox),x0=Math.min(...bs.map(b=>b.x))-30,y0=Math.min(...bs.map(b=>b.y))-30,x1=Math.max(...bs.map(b=>b.x+b.w))+30,y1=Math.max(...bs.map(b=>b.y+b.h))+30;
+      const c=document.createElement('canvas');c.width=(x1-x0)*2;c.height=(y1-y0)*2;const x=c.getContext('2d');
+      x.fillStyle=dark?'#17191d':'#ffffff';x.fillRect(0,0,c.width,c.height);x.setTransform(2,0,0,2,-x0*2,-y0*2);
+      els.forEach(e=>drawEl(x,e,dark));
+      return new Promise(r=>c.toBlob(r));
+  };
+  const copyPng=async()=>{
+    if(!els.length)return note('Nothing to copy yet');
+    try{await navigator.clipboard.write([new ClipboardItem({'image/png':await makePng()})]);note('Copied drawing as PNG')}catch(_){note('Copy was blocked by the browser')}
+  };
+  const downloadPng=async()=>{
+    if(!els.length)return note('Nothing to download yet');
+    try{const u=URL.createObjectURL(await makePng()),a=document.createElement('a');a.href=u;a.download='inkdrift-drawing.png';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000);note('Downloading PNG')}catch(_){note('Download failed')}
+  };
+  const clear=()=>{if(!els.length)return;if(confirmClear){snap();setEls([]);setSel(null);setConfirmClear(false)}else{setConfirmClear(true);setTimeout(()=>setConfirmClear(false),2500)}};
+  const [confirmClear,setConfirmClear]=useState(false);
+  const cursor=tool==='hand'?'grab':tool==='select'?'default':tool==='text'?'text':'crosshair';
+  const selEl=els.find(e=>e.id===sel);
+  const showPanel=SHAPES.concat(['pen','text']).includes(tool)||selEl;
+  const showFill=['rect','diamond','ellipse'].includes(selEl?selEl.type:tool);
+  const showFont=(selEl?selEl.type:tool)==='text';
+
+  return html`<div id="app" ref=${wrap}>
+    <canvas ref=${cv} style=${{cursor}} onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up} onMouseDown=${e=>e.preventDefault()}/>
+    ${!els.length&&!ed&&html`<div class="hint">Inkdrift<small>Pick a tool and start drawing. Shortcuts: R rectangle, O ellipse, A arrow, P pen, T text. Hold Space to pan, Ctrl + scroll to zoom.</small></div>`}
+    <div class="bar top" role="toolbar" aria-label="Drawing tools">
+      ${TOOLS.map(t=>html`<button key=${t[0]} class=${'btn'+(tool===t[0]?' on':'')} title=${t[3]+' ('+t[1]+')'} aria-label=${t[3]} aria-pressed=${tool===t[0]} onClick=${()=>{setTool(t[0]);if(t[0]!=='select')setSel(null)}}>${t[2]}</button>`)}
+    </div>
+    ${showPanel&&html`<div class="bar panel">
+      <div><h4>Stroke</h4><div class="row">${INK.map(c=>html`<button key=${c} class=${'sw'+((selEl?selEl.stroke:stroke)===c?' on':'')} style=${{background:col(c,dark)}} aria-label=${'Stroke '+c} onClick=${()=>setProp('stroke',c,setStroke)}/>`)}</div></div>
+      ${showFill&&html`<div><h4>Fill</h4><div class="row">${FILLS.map(c=>html`<button key=${c} class=${'sw'+(c==='none'?' none':'')+((selEl?selEl.fill:fill)===c?' on':'')} style=${c==='none'?{}:{background:c}} aria-label=${'Fill '+c} onClick=${()=>setProp('fill',c,setFill)}/>`)}</div></div>`}
+      <div><h4>Thickness</h4><div class="row">${[1,2,4].map(w=>html`<button key=${w} class=${'wd'+((selEl?selEl.sw:sw)===w?' on':'')} aria-label=${'Thickness '+w} onClick=${()=>setProp('sw',w,setSw)}><i style=${{height:w+1+'px'}}/></button>`)}</div></div>
+      ${showFont&&html`<div><h4>Font</h4><div class="row" style=${{flexDirection:'column'}}>${FONTS.map(f=>html`<button key=${f[0]} class=${'btn txt'+((selEl&&selEl.type==='text'?(selEl.font||'Caveat'):font)===f[0]?' on':'')} style=${{fontFamily:'"'+f[0]+'"',fontSize:'18px',textAlign:'left'}} onClick=${()=>setFontProp(f[0])}>${f[1]}</button>`)}</div></div>`}
+      ${selEl&&html`<div class="row"><button class="btn txt" onClick=${del}>Delete</button></div>`}
+    </div>`}
+    <div class="bar bl">
+      <button class="btn" title="Undo (Ctrl+Z)" aria-label="Undo" onClick=${doUndo}>↶</button>
+      <button class="btn" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" onClick=${doRedo}>↷</button>
+      <button class="btn" aria-label="Zoom out" onClick=${()=>zoom(1/1.2)}>−</button>
+      <button class="btn txt" title="Reset zoom" onClick=${()=>setView({x:0,y:0,z:1})}>${Math.round(view.z*100)}%</button>
+      <button class="btn" aria-label="Zoom in" onClick=${()=>zoom(1.2)}>+</button>
+    </div>
+    <div class="bar br">
+      <button class="btn txt" onClick=${copyPng}>Copy PNG</button>
+      <button class="btn txt" title="Download the whole drawing as a PNG" onClick=${downloadPng}>Download</button>
+      <button class="btn txt" onClick=${clear}>${confirmClear?'Click again to clear':'Clear'}</button>
+      <button class="btn" aria-label="Toggle theme" title="Toggle light and dark" onClick=${()=>setDark(!dark)}>${dark?'☀':'☾'}</button>
+    </div>
+    ${ed&&html`<textarea class="ed" autofocus ref=${el=>el&&el!==document.activeElement&&el.focus()} rows="1" cols="14"
+      style=${{left:ed.x*view.z+view.x,top:ed.y*view.z+view.y,fontSize:(18+sw*4)*view.z+'px',fontFamily:'"'+font+'", cursive',color:col(stroke,dark)}}
+      onBlur=${e=>commitText(e.target.value)}
+      onKeyDown=${e=>{if(e.key==='Escape'){e.target.value='';e.target.blur()}}}
+      onInput=${e=>{const L=e.target.value.split('\n');e.target.rows=L.length;e.target.cols=Math.max(14,...L.map(l=>l.length))}}/>`}
+    ${toast&&html`<div class="toast" role="status">${toast}</div>`}
+  </div>`;
+}
+ReactDOM.createRoot(document.getElementById('root')).render(html`<${App}/>`);
+</script>
+</body>
+</html>
